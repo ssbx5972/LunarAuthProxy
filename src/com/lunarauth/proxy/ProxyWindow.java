@@ -15,12 +15,17 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableCellRenderer;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
+import java.awt.Insets;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -56,14 +61,14 @@ public final class ProxyWindow extends JFrame {
         headerLabel.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         add(headerLabel, BorderLayout.NORTH);
 
-        model = new DefaultTableModel(new Object[]{"本地端口", "目标服务器"}, 0) {
+        model = new DefaultTableModel(new Object[]{"本地端口", "目标服务器", "复制"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
             }
         };
         for (Config.Listener listener : config.listeners) {
-            model.addRow(new Object[]{listener.port, formatTarget(listener)});
+            model.addRow(new Object[]{listener.port, formatTarget(listener), "复制"});
         }
 
         table = new JTable(model);
@@ -73,11 +78,25 @@ public final class ProxyWindow extends JFrame {
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
+                int row = table.rowAtPoint(e.getPoint());
+                int column = table.columnAtPoint(e.getPoint());
+                if (row >= 0 && column == 2) {
+                    copyIp(row);
+                    return;
+                }
                 if (e.getClickCount() == 2) {
                     editSelected();
                 }
             }
         });
+        if (model.getRowCount() > 0) {
+            table.setRowSelectionInterval(0, 0);
+        }
+
+        table.getColumnModel().getColumn(2).setCellRenderer(new CopyButtonRenderer());
+        table.getColumnModel().getColumn(2).setPreferredWidth(64);
+        table.getColumnModel().getColumn(2).setMaxWidth(80);
+        table.getColumnModel().getColumn(2).setResizable(false);
 
         JScrollPane tableScroll = new JScrollPane(table);
         tableScroll.setPreferredSize(new Dimension(640, 150));
@@ -151,6 +170,38 @@ public final class ProxyWindow extends JFrame {
 
     private static String formatTarget(Config.Listener listener) {
         return listener.targetHost + ":" + listener.targetPort;
+    }
+
+    private void copyIp(int row) {
+        if (row < 0 || row >= model.getRowCount()) {
+            return;
+        }
+        String address = "127.0.0.1:" + model.getValueAt(row, 0);
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new StringSelection(address), null);
+            table.setRowSelectionInterval(row, row);
+            log.info("已复制连接地址: " + address);
+        } catch (Exception e) {
+            showError("复制失败: " + e.getMessage());
+        }
+    }
+
+    private static final class CopyButtonRenderer extends JButton implements TableCellRenderer {
+        CopyButtonRenderer() {
+            super("复制");
+            setOpaque(true);
+            setFocusable(false);
+            setMargin(new Insets(0, 4, 0, 4));
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value,
+                                                       boolean isSelected, boolean hasFocus,
+                                                       int row, int column) {
+            setText("复制");
+            return this;
+        }
     }
 
     private void updateHeader(List<Config.Listener> listeners) {
@@ -236,7 +287,9 @@ public final class ProxyWindow extends JFrame {
                 model.setValueAt(port, row, 0);
                 model.setValueAt(normalized, row, 1);
             } else {
-                model.addRow(new Object[]{port, normalized});
+                model.addRow(new Object[]{port, normalized, "复制"});
+                int newRow = model.getRowCount() - 1;
+                table.setRowSelectionInterval(newRow, newRow);
             }
             dirty = true;
             refreshHeaderFromModel();

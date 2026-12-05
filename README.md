@@ -47,6 +47,7 @@ AccountBridge（本代理）
 
 - 上方是端口映射表：`127.0.0.1:<本地端口> → 目标服务器:端口`
   - 添加 / 编辑 / 删除，双击行也可以编辑；
+  - 每行最右侧的「复制」会复制该行的 `127.0.0.1:本地端口`，直接粘贴到客户端即可；
   - 可以全部删空；没有映射时启动只会提示，不报错，之后随时再加；
 - **单实例**：已经有一个 AccountBridge 在运行时，重复启动会取消本次并弹窗提示；
 - 认证**自动跟随启动器**：
@@ -104,7 +105,7 @@ jar/json，但导入时它们只是普通文件，甚至可能因同名 JSON 触
 
 现成下载（GitHub Release）：
 
-<https://github.com/ssbx5972/LunarAuthProxy/releases/download/v1.2/LunarAuthProxy-v1.2-pack.zip>
+<https://github.com/ssbx5972/LunarAuthProxy/releases/download/v1.2.1/LunarAuthProxy-v1.2-pack.zip>
 
 `build.ps1` 会额外生成：
 
@@ -135,12 +136,12 @@ dist/LunarAuthProxy-v1.2-版本包.zip
 
 版本 JSON 的 `downloads.client.url` 可以是任意 HTTPS 地址。当前发布页：
 
-<https://github.com/ssbx5972/LunarAuthProxy/releases/tag/v1.2>
+<https://github.com/ssbx5972/LunarAuthProxy/releases/tag/v1.2.1>
 
 发布到 GitHub Release 后这样构建：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -DownloadUrl "https://github.com/ssbx5972/LunarAuthProxy/releases/download/v1.2/LunarAuthProxy-v1.2.jar"
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -DownloadUrl "https://github.com/ssbx5972/LunarAuthProxy/releases/download/v1.2.1/LunarAuthProxy-v1.2.jar"
 ```
 
 - PCL 只在本地 `<version>.jar` 缺失或 sha1 不匹配时才用这个地址下载；
