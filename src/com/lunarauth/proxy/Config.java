@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
@@ -52,22 +53,70 @@ public final class Config {
         }
     }
 
+    public static final class TokenSettings {
+        public final boolean enabled;
+        public final String mode; // direct | mojang
+        public final String name;
+        public final String uuid;
+        public final String accessToken;
+
+        public TokenSettings(boolean enabled, String mode, String name, String uuid, String accessToken) {
+            this.enabled = enabled;
+            this.mode = mode == null || mode.isBlank()
+                    ? "direct" : mode.trim().toLowerCase(Locale.ROOT);
+            this.name = name == null ? "" : name.trim();
+            this.uuid = uuid == null ? "" : uuid.trim();
+            this.accessToken = accessToken == null ? "" : accessToken.trim();
+        }
+
+        public static TokenSettings none() {
+            return new TokenSettings(false, "direct", "", "", "");
+        }
+
+        public static TokenSettings fromIdentity(Identity identity, boolean enabled) {
+            if (identity == null) {
+                return none();
+            }
+            return new TokenSettings(enabled, identity.mojang ? "mojang" : "direct",
+                    identity.username, identity.uuid, identity.accessToken);
+        }
+
+        public Identity toIdentity() {
+            if (!enabled || name.isBlank() || accessToken.isBlank()) {
+                return null;
+            }
+            try {
+                return Identity.manual(name, uuid, accessToken, "mojang".equalsIgnoreCase(mode));
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
+    }
+
     private static final String PREFIX = "lunarAuthProxy.";
     // 首次启动不预置任何端口映射，只写入认证/模式键；映射由用户在窗口里添加。
     private static final String DEFAULT_OPTIONS = """
             lunarAuthProxy.authServer:
             lunarAuthProxy.headless:false
+            lunarAuthProxy.token.enabled:false
+            lunarAuthProxy.token.mode:direct
+            lunarAuthProxy.token.name:
+            lunarAuthProxy.token.uuid:
+            lunarAuthProxy.token.accessToken:
             """;
 
     public final List<Listener> listeners;
     public final String authServer;
     public final boolean headless;
+    public final TokenSettings tokenSettings;
     public final Path file;
 
-    private Config(List<Listener> listeners, String authServer, boolean headless, Path file) {
+    private Config(List<Listener> listeners, String authServer, boolean headless,
+                   TokenSettings tokenSettings, Path file) {
         this.listeners = listeners;
         this.authServer = authServer;
         this.headless = headless;
+        this.tokenSettings = tokenSettings;
         this.file = file;
     }
 
@@ -125,7 +174,8 @@ public final class Config {
         boolean headless = Boolean.parseBoolean(proxy.getOrDefault("headless", "false").trim())
                 || Boolean.getBoolean("proxy.headless");
 
-        return new Config(List.copyOf(listeners), authServer, headless, optionsFile.toAbsolutePath());
+        return new Config(List.copyOf(listeners), authServer, headless,
+                tokenSettingsFrom(proxy), optionsFile.toAbsolutePath());
     }
 
     public static boolean hasProxyKeys(Path optionsFile) throws IOException {
@@ -211,21 +261,27 @@ public final class Config {
     }
 
     /**
-     * GUI 只改端口映射时用这个重载：authServer / headless 保持文件里的原值。
+     * GUI 只改端口映射时用这个重载：authServer / headless / token 保持文件里的原值。
      */
     public static void save(Path optionsFile, List<Listener> listeners) throws IOException {
         Map<String, String> existing = readProxyOptions(optionsFile);
         String authServer = firstNonBlank(existing.get("authServer"), existing.get("auth.server"));
         boolean headless = Boolean.parseBoolean(
                 existing.getOrDefault("headless", "false").trim());
-        save(optionsFile, listeners, authServer, headless);
+        save(optionsFile, listeners, authServer, headless, tokenSettingsFrom(existing));
+    }
+
+    public static void save(Path optionsFile, List<Listener> listeners, String authServer,
+                            boolean headless) throws IOException {
+        save(optionsFile, listeners, authServer, headless,
+                tokenSettingsFrom(readProxyOptions(optionsFile)));
     }
 
     /**
-     * 把 GUI 里的映射和认证服务器写回 options.txt，保留 lang 等游戏选项。
+     * 把 GUI 里的映射、认证服务器和 Token 设置写回 options.txt，保留 lang 等游戏选项。
      */
     public static void save(Path optionsFile, List<Listener> listeners, String authServer,
-                            boolean headless) throws IOException {
+                            boolean headless, TokenSettings tokenSettings) throws IOException {
         List<String> kept = new ArrayList<>();
         if (Files.exists(optionsFile)) {
             for (String raw : Files.readAllLines(optionsFile, StandardCharsets.UTF_8)) {
@@ -250,7 +306,50 @@ public final class Config {
                         + l.targetHost + ":" + l.targetPort));
         lines.add(PREFIX + "authServer:" + (authServer == null ? "" : authServer.trim()));
         lines.add(PREFIX + "headless:" + headless);
+        appendTokenLines(lines, tokenSettings);
+        writeAtomically(optionsFile, lines);
+    }
 
+    /**
+     * Token 登录单独保存：不动当前映射/认证设置，只替换 token.* 键。
+     */
+    public static void saveTokenSettings(Path optionsFile, TokenSettings tokenSettings) throws IOException {
+        List<String> kept = new ArrayList<>();
+        if (Files.exists(optionsFile)) {
+            for (String raw : Files.readAllLines(optionsFile, StandardCharsets.UTF_8)) {
+                String line = raw.startsWith("﻿") ? raw.substring(1) : raw;
+                String trimmed = line.trim();
+                int colon = trimmed.indexOf(':');
+                String key = colon > 0 ? trimmed.substring(0, colon).trim() : "";
+                if (key.startsWith(PREFIX + "token.")) {
+                    continue;
+                }
+                kept.add(raw);
+            }
+        }
+        appendTokenLines(kept, tokenSettings);
+        writeAtomically(optionsFile, kept);
+    }
+
+    private static void appendTokenLines(List<String> lines, TokenSettings tokenSettings) {
+        TokenSettings token = tokenSettings == null ? TokenSettings.none() : tokenSettings;
+        lines.add(PREFIX + "token.enabled:" + token.enabled);
+        lines.add(PREFIX + "token.mode:" + token.mode);
+        lines.add(PREFIX + "token.name:" + token.name);
+        lines.add(PREFIX + "token.uuid:" + token.uuid);
+        lines.add(PREFIX + "token.accessToken:" + token.accessToken);
+    }
+
+    private static TokenSettings tokenSettingsFrom(Map<String, String> proxy) {
+        return new TokenSettings(
+                Boolean.parseBoolean(proxy.getOrDefault("token.enabled", "false").trim()),
+                proxy.getOrDefault("token.mode", "direct").trim(),
+                proxy.getOrDefault("token.name", "").trim(),
+                proxy.getOrDefault("token.uuid", "").trim(),
+                proxy.getOrDefault("token.accessToken", "").trim());
+    }
+
+    private static void writeAtomically(Path optionsFile, List<String> lines) throws IOException {
         String content = String.join(System.lineSeparator(), lines) + System.lineSeparator();
         Path temp = optionsFile.resolveSibling(optionsFile.getFileName() + ".tmp");
         Files.writeString(temp, content, StandardCharsets.UTF_8);

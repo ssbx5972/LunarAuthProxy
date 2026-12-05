@@ -28,19 +28,17 @@ public final class Session implements Runnable {
     private final Socket client;
     private final Config.Listener listener;
     private final Config config;
-    private final LaunchArgs launch;
     private final ProxyServer server;
     private final Log log;
 
     /** 服务端登录阶段启用压缩后的阈值；-1 表示未启用。客户端链路会转发同一个 Set Compression。 */
     private volatile int compressionThreshold = -1;
 
-    public Session(Socket client, Config.Listener listener, Config config, LaunchArgs launch,
+    public Session(Socket client, Config.Listener listener, Config config,
                    ProxyServer server, Log log) {
         this.client = client;
         this.listener = listener;
         this.config = config;
-        this.launch = launch;
         this.server = server;
         this.log = log;
     }
@@ -69,12 +67,12 @@ public final class Session implements Runnable {
             }
 
             LoginStart lunar = LoginStart.parse(Proto.readFrame(clientIn));
-            log.info("客户端身份: " + lunar.name + " -> 进服身份: " + describeIdentity());
+            Identity identity = server.identity();
+            log.info("客户端身份: " + lunar.name + " -> 进服身份: " + identity.describe());
 
-            String serverName = launch.username != null && !launch.username.isBlank()
-                    ? launch.username : lunar.name;
-            String serverUuid = launch.uuid != null && launch.uuid.length() == 32
-                    ? launch.uuid
+            String serverName = identity.hasIdentity() ? identity.username : lunar.name;
+            String serverUuid = identity.hasIdentity()
+                    ? identity.uuid
                     : (lunar.uuid == null ? "0".repeat(32) : Proto.uuidHex(lunar.uuid));
 
             target = new Socket();
@@ -143,7 +141,7 @@ public final class Session implements Runnable {
 
                 if (!loginSuccess && packetId == 0x01) {
                     try {
-                        handleEncryption(frame, link, clientOut);
+                        handleEncryption(frame, link, clientOut, identity);
                     } catch (LoginFailure failure) {
                         log.error("认证失败: " + failure.getMessage());
                         sendLoginDisconnect(clientOut, failure.getMessage());
@@ -185,8 +183,8 @@ public final class Session implements Runnable {
         }
     }
 
-    private void handleEncryption(byte[] frame, TargetLink link, OutputStream clientOut)
-            throws Exception {
+    private void handleEncryption(byte[] frame, TargetLink link, OutputStream clientOut,
+                                  Identity identity) throws Exception {
         ByteBuffer buffer = ByteBuffer.wrap(frame);
         int packetId = Proto.readVarInt(buffer);
         if (packetId != 0x01) {
@@ -203,21 +201,21 @@ public final class Session implements Runnable {
         PublicKey publicKey = Crypto.parseRsaPublicKey(publicKeyDer);
 
         if (shouldAuthenticate) {
-            if (!launch.hasIdentity()) {
-                throw new LoginFailure("没有读到启动器的账号参数（--username/--uuid）。"
-                        + "请确认是用外置登录或正版账号启动的。");
+            if (!identity.hasIdentity()) {
+                throw new LoginFailure("没有可用的进服身份。请在 AccountBridge 窗口使用 Token 登录，"
+                        + "或用外置登录/正版账号启动。");
             }
-            if (!launch.hasToken()) {
-                throw new LoginFailure("没有读到 accessToken。"
-                        + "请确认启动器账号是外置登录/正版，而不是离线账号。");
+            if (!identity.hasToken()) {
+                throw new LoginFailure("没有 accessToken。请在 AccountBridge 窗口使用 Token 登录，"
+                        + "或确认启动器账号是外置登录/正版。");
             }
 
             String serverHash = Crypto.serverHash(serverId, sharedSecret, publicKeyDer);
-            Auth.Endpoint endpoint = server.authEndpoint();
-            log.info("向 " + endpoint.label + " 发起 join，角色 " + launch.username
-                    + " (" + launch.uuid + ")");
+            Auth.Endpoint endpoint = server.authEndpoint(identity);
+            log.info("向 " + endpoint.label + " 发起 join，角色 " + identity.username
+                    + " (" + identity.uuid + ")");
             try {
-                Auth.join(endpoint, launch.accessToken, launch.uuid, serverHash);
+                Auth.join(endpoint, identity.accessToken, identity.uuid, serverHash);
             } catch (Exception e) {
                 throw new LoginFailure(e.getMessage(), e);
             }
@@ -426,13 +424,6 @@ public final class Session implements Runnable {
         } finally {
             deflater.end();
         }
-    }
-
-    private String describeIdentity() {
-        if (launch.hasIdentity()) {
-            return launch.username + " (" + launch.uuid + ")";
-        }
-        return "未读取到启动器身份（将使用客户端发来的名字）";
     }
 
     private static void closeQuietly(Socket socket) {

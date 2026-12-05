@@ -9,7 +9,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class Main {
-    public static final String VERSION = "v1.2";
+    public static final String VERSION = "v2.0";
 
     public static void main(String[] args) {
         String instanceError = SingleInstance.acquire();
@@ -49,16 +49,20 @@ public final class Main {
 
             Config config = Config.loadOrCreate(optionsFile);
             ProxyServer server = new ProxyServer(config, launch, log);
+            Identity savedToken = config.tokenSettings.toIdentity();
+            if (savedToken != null) {
+                server.setManualIdentity(savedToken);
+            }
 
             if (config.headless) {
                 log.info("AccountBridge " + VERSION + " 启动（无窗口）");
-                logStartup(log, config, launch, server);
+                logStartup(log, config, server);
                 server.start();
                 new CountDownLatch(1).await();
             } else {
                 AtomicReference<ProxyWindow> windowRef = new AtomicReference<>();
                 SwingUtilities.invokeAndWait(() -> windowRef.set(
-                        new ProxyWindow(server, config, launch, log, () -> {
+                        new ProxyWindow(server, config, log, () -> {
                             server.stop();
                             System.exit(0);
                         })));
@@ -66,7 +70,7 @@ public final class Main {
                 log.setSink(window::append);
 
                 log.info("AccountBridge " + VERSION + " 启动");
-                logStartup(log, config, launch, server);
+                logStartup(log, config, server);
 
                 try {
                     if (!server.isRunning()) {
@@ -87,26 +91,34 @@ public final class Main {
         }
     }
 
-    private static void logStartup(Log log, Config config, LaunchArgs launch, ProxyServer server) {
+    private static void logStartup(Log log, Config config, ProxyServer server) {
         log.info("配置文件: " + config.file);
+        Identity identity = server.identity();
 
-        if (launch.hasIdentity()) {
-            log.info("启动器身份: " + launch.username + " (" + launch.uuid + ")");
+        if (identity.manual) {
+            if (identity.hasIdentity()) {
+                log.info("Token 身份: " + identity.username + " (" + identity.uuid + ")");
+            } else {
+                log.warn("已保存 Token 登录设置，但角色名/UUID 不完整，请在窗口里重新输入");
+            }
+        } else if (identity.hasIdentity()) {
+            log.info("启动器身份: " + identity.username + " (" + identity.uuid + ")");
         } else {
-            log.warn("没有读到启动器的 --username/--uuid；在线模式服务器需要由启动器传入账号");
+            log.warn("没有读到启动器的 --username/--uuid；可以在窗口里使用 Token 登录");
         }
 
-        if (launch.hasToken()) {
-            log.info("accessToken: 已提供（长度 " + launch.accessToken.length() + "）");
+        if (identity.hasToken()) {
+            log.info("accessToken: 已提供（长度 " + identity.accessToken.length() + "）");
         } else {
-            log.warn("没有读到 accessToken；只能连接离线模式服务器");
+            log.warn("没有 accessToken；只能连接离线模式服务器");
         }
 
-
-        if (launch.authlibValue != null) {
-            log.info("authlib-injector 参数: " + launch.authlibValue);
-        } else if (config.authServer.isBlank()) {
-            log.warn("没有检测到 authlib-injector 参数，使用默认认证地址");
+        if (!identity.manual) {
+            if (identity.authlibValue != null) {
+                log.info("authlib-injector 参数: " + identity.authlibValue);
+            } else if (config.authServer.isBlank()) {
+                log.warn("没有检测到 authlib-injector 参数，使用默认认证地址");
+            }
         }
 
         try {

@@ -3,10 +3,12 @@ package com.lunarauth.proxy;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
@@ -17,6 +19,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableCellRenderer;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Desktop;
 import java.awt.Dimension;
@@ -38,7 +41,6 @@ import java.util.Set;
 public final class ProxyWindow extends JFrame {
     private final ProxyServer server;
     private final Config config;
-    private final LaunchArgs launch;
     private final Log log;
     private final Runnable onStop;
 
@@ -46,15 +48,24 @@ public final class ProxyWindow extends JFrame {
     private final DefaultTableModel model;
     private final JTable table;
     private final JTextArea logArea;
+    private final JPasswordField tokenField = new JPasswordField(36);
+    private final JCheckBox showToken = new JCheckBox("显示");
+    private final JButton useTokenButton = new JButton("使用 Token");
+    private final JButton restoreTokenButton = new JButton("恢复启动器身份");
+    private final JButton clearTokenButton = new JButton("清除保存");
+    private final JLabel tokenStatus = new JLabel();
+    private final JLabel tokenWarning = new JLabel("警告：Token 会明文保存到 options.txt，请勿分享此文件");
+    private volatile boolean tokenLookupRunning;
+    private Config.TokenSettings currentToken;
     private boolean dirty;
 
-    public ProxyWindow(ProxyServer server, Config config, LaunchArgs launch, Log log, Runnable onStop) {
+    public ProxyWindow(ProxyServer server, Config config, Log log, Runnable onStop) {
         super("AccountBridge " + Main.VERSION);
         this.server = server;
         this.config = config;
-        this.launch = launch;
         this.log = log;
         this.onStop = onStop;
+        this.currentToken = config.tokenSettings;
 
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
 
@@ -113,6 +124,49 @@ public final class ProxyWindow extends JFrame {
         mappingButtons.add(editButton);
         mappingButtons.add(deleteButton);
 
+        JPanel tokenPanel = new JPanel();
+        tokenPanel.setBorder(BorderFactory.createTitledBorder("Token 登录（可选，覆盖启动器身份）"));
+        tokenPanel.setLayout(new BoxLayout(tokenPanel, BoxLayout.Y_AXIS));
+        tokenPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel tokenHint = new JLabel(
+                "支持 name:uuid:token（LittleSkin/外置登录）或 Mojang accessToken（裸 Token）");
+        tokenHint.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        tokenHint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        tokenPanel.add(tokenHint);
+
+        JPanel tokenRow = new JPanel(new BorderLayout(6, 4));
+        tokenRow.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        tokenRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        tokenRow.add(new JLabel("Token："), BorderLayout.WEST);
+        tokenField.setEchoChar('●');
+        tokenField.setToolTipText("name:uuid:token 或 Mojang accessToken");
+        tokenRow.add(tokenField, BorderLayout.CENTER);
+        tokenRow.add(showToken, BorderLayout.EAST);
+        tokenPanel.add(tokenRow);
+
+        JPanel tokenButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        tokenButtons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        tokenButtons.add(useTokenButton);
+        tokenButtons.add(restoreTokenButton);
+        tokenButtons.add(clearTokenButton);
+        tokenButtons.add(tokenStatus);
+        tokenPanel.add(tokenButtons);
+
+        tokenWarning.setForeground(new Color(0xB0, 0x00, 0x20));
+        tokenWarning.setBorder(BorderFactory.createEmptyBorder(0, 6, 4, 6));
+        tokenWarning.setAlignmentX(Component.LEFT_ALIGNMENT);
+        tokenPanel.add(tokenWarning);
+
+        showToken.addActionListener(e ->
+                tokenField.setEchoChar(showToken.isSelected() ? (char) 0 : '●'));
+        useTokenButton.addActionListener(e -> useToken());
+        restoreTokenButton.addActionListener(e -> restoreLauncherIdentity());
+        clearTokenButton.addActionListener(e -> clearSavedToken());
+        if (currentToken != null && !currentToken.accessToken.isBlank()) {
+            tokenField.setText(currentToken.accessToken);
+        }
+
         JLabel mappingTitle = new JLabel("本地端口映射（127.0.0.1 → 目标服务器）");
         mappingTitle.setBorder(BorderFactory.createEmptyBorder(6, 10, 4, 10));
 
@@ -121,6 +175,7 @@ public final class ProxyWindow extends JFrame {
         top.add(mappingTitle);
         top.add(tableScroll);
         top.add(mappingButtons);
+        top.add(tokenPanel);
 
         logArea = new JTextArea(12, 80);
         logArea.setEditable(false);
@@ -160,10 +215,11 @@ public final class ProxyWindow extends JFrame {
         });
 
         updateHeader(config.listeners);
+        refreshIdentityUi();
 
         pack();
-        setMinimumSize(new Dimension(780, 520));
-        split.setDividerLocation(240);
+        setMinimumSize(new Dimension(820, 700));
+        split.setDividerLocation(380);
         setLocationRelativeTo(null);
         setVisible(true);
     }
@@ -216,15 +272,144 @@ public final class ProxyWindow extends JFrame {
                     .append(" → ").append(listener.targetHost)
                     .append(":").append(listener.targetPort).append("<br>");
         }
-        if (launch.hasIdentity()) {
-            html.append("进服身份：").append(launch.username)
-                    .append(" (").append(launch.uuid).append(")");
+        Identity identity = server.identity();
+        if (identity.hasIdentity()) {
+            html.append(identity.manual ? "Token 身份：" : "启动器身份：")
+                    .append(escapeHtml(identity.username))
+                    .append(" (").append(escapeHtml(identity.uuid)).append(")");
         } else {
-            html.append("<span style='color:#b00020'>未读取到启动器身份（只能连接离线服）</span>");
+            html.append("<span style='color:#b00020'>未读取到身份（可在下方使用 Token 登录）</span>");
         }
-        html.append("<br>认证：跟随启动器（必要时可在 options.txt 覆盖 authServer）");
+        html.append("<br>认证：");
+        try {
+            html.append(escapeHtml(server.authEndpoint().label));
+        } catch (Exception e) {
+            html.append("跟随启动器");
+        }
         html.append("</html>");
         headerLabel.setText(html.toString());
+    }
+
+    private static String escapeHtml(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+
+    private void useToken() {
+        if (tokenLookupRunning) {
+            return;
+        }
+        String raw = new String(tokenField.getPassword()).trim();
+        if (raw.isEmpty()) {
+            showError("Token 不能为空");
+            return;
+        }
+
+        tokenLookupRunning = true;
+        setTokenControlsEnabled(false);
+        tokenStatus.setText("正在解析 Token…");
+
+        Thread thread = new Thread(() -> {
+            try {
+                Identity identity = TokenLogin.login(raw);
+                SwingUtilities.invokeLater(() -> {
+                    if (!isDisplayable()) {
+                        return;
+                    }
+                    tokenLookupRunning = false;
+                    setTokenControlsEnabled(true);
+                    applyManualIdentity(identity);
+                });
+            } catch (Exception e) {
+                SwingUtilities.invokeLater(() -> {
+                    if (!isDisplayable()) {
+                        return;
+                    }
+                    tokenLookupRunning = false;
+                    setTokenControlsEnabled(true);
+                    refreshIdentityUi();
+                    showError("Token 登录失败：\n" + e.getMessage());
+                });
+            }
+        }, "token-login");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private void applyManualIdentity(Identity identity) {
+        server.setManualIdentity(identity);
+        currentToken = Config.TokenSettings.fromIdentity(identity, true);
+        persistToken(currentToken);
+        log.info("已切换到 Token 身份: " + identity.username + " (" + identity.uuid + ")");
+        refreshHeaderFromModel();
+        refreshIdentityUi();
+    }
+
+    private void restoreLauncherIdentity() {
+        server.clearManualIdentity();
+        Config.TokenSettings token = currentToken == null
+                ? Config.TokenSettings.none() : currentToken;
+        currentToken = new Config.TokenSettings(false, token.mode, token.name,
+                token.uuid, token.accessToken);
+        persistToken(currentToken);
+        log.info("已恢复启动器身份（保存的 Token 仍保留）");
+        refreshHeaderFromModel();
+        refreshIdentityUi();
+    }
+
+    private void clearSavedToken() {
+        int result = JOptionPane.showConfirmDialog(this,
+                "清除后 options.txt 里的 Token 会被删除，确定吗？",
+                "清除保存的 Token", JOptionPane.YES_NO_OPTION);
+        if (result != JOptionPane.YES_OPTION) {
+            return;
+        }
+        server.clearManualIdentity();
+        currentToken = Config.TokenSettings.none();
+        persistToken(currentToken);
+        tokenField.setText("");
+        log.info("已清除保存的 Token");
+        refreshHeaderFromModel();
+        refreshIdentityUi();
+    }
+
+    private void persistToken(Config.TokenSettings token) {
+        try {
+            Config.saveTokenSettings(config.file, token);
+        } catch (Exception e) {
+            showError("写入 options.txt 失败：\n" + e.getMessage());
+        }
+    }
+
+    private void setTokenControlsEnabled(boolean enabled) {
+        useTokenButton.setEnabled(enabled);
+        clearTokenButton.setEnabled(enabled);
+        tokenField.setEnabled(enabled);
+        showToken.setEnabled(enabled);
+        restoreTokenButton.setEnabled(enabled && server.identity().manual);
+    }
+
+    private void refreshIdentityUi() {
+        if (tokenLookupRunning) {
+            return;
+        }
+        Identity identity = server.identity();
+        if (identity.manual && identity.hasIdentity()) {
+            tokenStatus.setText("当前进服身份：Token " + identity.username + " ("
+                    + identity.uuid + ") · " + (identity.mojang ? "Mojang" : "外置登录"));
+        } else if (identity.hasIdentity()) {
+            tokenStatus.setText("当前进服身份：启动器 " + identity.username
+                    + " (" + identity.uuid + ")");
+        } else {
+            tokenStatus.setText("当前进服身份：未读取到（可在上方使用 Token 登录）");
+        }
+        restoreTokenButton.setEnabled(identity.manual);
     }
 
     private void refreshHeaderFromModel() {

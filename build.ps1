@@ -1,6 +1,6 @@
 ﻿param(
     # 版本 JSON 里 downloads.client.url 的地址；默认只是占位，发布到 GitHub 后传入 Release 资产地址。
-    [string]$DownloadUrl = "https://example.invalid/lunarauthproxy-v1.2.jar"
+    [string]$DownloadUrl = "https://example.invalid/lunarauthproxy-v2.0.jar"
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,8 +33,8 @@ $assets = $vanilla.assets
 $now = (Get-Date).ToString("yyyy-MM-ddTHH:mm:sszzz")
 
 $versions = @(
-    @{ Id = "LunarAuthProxy v1.2"; Main = "com.lunarauth.proxy.Main" },
-    @{ Id = "LunarAuthProbe-v1.2"; Main = "com.lunarauth.proxy.ProbeMain" }
+    @{ Id = "LunarAuthProxy v2.0"; Main = "com.lunarauth.proxy.Main"; Info = "AccountBridge 代理" },
+    @{ Id = "LunarAuthProbe-v2.0"; Main = "com.lunarauth.proxy.ProbeMain"; Info = "AccountBridge 探针" }
 )
 
 foreach ($v in $versions) {
@@ -67,31 +67,32 @@ foreach ($v in $versions) {
     Copy-Item $jar "$dir\$id.jar" -Force
     [System.IO.File]::WriteAllText((Join-Path $root "$dir\$id.json"), $json, $utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $root "versions\$id.json"), $json, $utf8NoBom)
-}
 
-# 版本包：PCL 的「导出整合包」不会带上 versions 文件夹，
-# 这里单独打一个带 versions/LunarAuthProxy v1.2/ 的压缩包，
-# 别人拖进 PCL 会走「压缩包安装」，解压成一个新的游戏文件夹并出现该版本。
-$stagingDir = "dist\pack-staging"
-$packVersionDir = Join-Path $stagingDir ".minecraft\versions\LunarAuthProxy v1.2"
-New-Item -ItemType Directory -Force -Path $packVersionDir | Out-Null
-Copy-Item "dist\versions\LunarAuthProxy v1.2\LunarAuthProxy v1.2.jar" $packVersionDir -Force
-Copy-Item "dist\versions\LunarAuthProxy v1.2\LunarAuthProxy v1.2.json" $packVersionDir -Force
-
-# PCL 版本设置：关闭资源文件校验，避免启动时补全 26.3 的 487MB assets。
-# 同时缓存正确的 VanillaName，防止 PCL 从版本名里再次误读出 1.2。
-$pclDir = Join-Path $packVersionDir "PCL"
-New-Item -ItemType Directory -Force -Path $pclDir | Out-Null
-$setupIni = @"
+    # PCL 版本设置：关闭资源文件校验，避免启动时补全 26.3 的 487MB assets。
+    # 同时缓存正确的 VanillaName，防止 PCL 从版本名里再次误读出 1.2。
+    $pclDir = Join-Path $dir "PCL"
+    New-Item -ItemType Directory -Force -Path $pclDir | Out-Null
+    $setupIni = @"
 VersionVanillaName:26.3
 VersionVanilla:26.3.0
 VersionAdvanceAssetsV2:True
 VersionArgumentIndieV2:True
-Info:AccountBridge 代理
+Info:$($v.Info)
 "@
-[System.IO.File]::WriteAllText((Join-Path $pclDir "Setup.ini"), $setupIni, $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $pclDir "Setup.ini"), $setupIni, $utf8NoBom)
+}
 
-$packZip = Join-Path $root "dist\LunarAuthProxy-v1.2-版本包.zip"
+# 版本包：PCL 的「导出整合包」不会带上 versions 文件夹，
+# 这里单独打一个带 versions/LunarAuthProxy v2.0/ 的压缩包，
+# 别人拖进 PCL 会走「压缩包安装」，解压成一个新的游戏文件夹并出现该版本。
+$stagingDir = "dist\pack-staging"
+$packVersionDir = Join-Path $stagingDir ".minecraft\versions\LunarAuthProxy v2.0"
+New-Item -ItemType Directory -Force -Path $packVersionDir | Out-Null
+Copy-Item "dist\versions\LunarAuthProxy v2.0\LunarAuthProxy v2.0.jar" $packVersionDir -Force
+Copy-Item "dist\versions\LunarAuthProxy v2.0\LunarAuthProxy v2.0.json" $packVersionDir -Force
+Copy-Item "dist\versions\LunarAuthProxy v2.0\PCL" $packVersionDir -Recurse -Force
+
+$packZip = Join-Path $root "dist\LunarAuthProxy-v2.0-pack.zip"
 Remove-Item $packZip -Force -ErrorAction SilentlyContinue
 & jar --create --file $packZip --no-manifest -C $stagingDir .
 if ($LASTEXITCODE -ne 0) { throw "jar 打包失败" }

@@ -26,8 +26,10 @@ public final class ProxyServer {
     private final Config config;
     private final LaunchArgs launch;
     private final Log log;
+    private final Identity launcherIdentity;
     private final Map<Integer, Runtime> runtimes = new ConcurrentHashMap<>();
 
+    private volatile Identity manualIdentity;
     private volatile boolean running;
     private volatile String authServer;
     private volatile Auth.Endpoint endpoint;
@@ -36,7 +38,23 @@ public final class ProxyServer {
         this.config = config;
         this.launch = launch;
         this.log = log;
+        this.launcherIdentity = Identity.fromLaunch(launch);
         this.authServer = config.authServer;
+    }
+
+    public Identity identity() {
+        Identity manual = manualIdentity;
+        return manual != null ? manual : launcherIdentity;
+    }
+
+    public synchronized void setManualIdentity(Identity identity) {
+        manualIdentity = identity;
+        endpoint = null;
+    }
+
+    public synchronized void clearManualIdentity() {
+        manualIdentity = null;
+        endpoint = null;
     }
 
     public synchronized void start() throws IOException {
@@ -103,7 +121,7 @@ public final class ProxyServer {
         while (running && !serverSocket.isClosed()) {
             try {
                 Socket client = serverSocket.accept();
-                Thread thread = new Thread(new Session(client, listener, config, launch, this, log),
+                Thread thread = new Thread(new Session(client, listener, config, this, log),
                         "session-" + listener.port);
                 thread.setDaemon(true);
                 thread.start();
@@ -130,12 +148,19 @@ public final class ProxyServer {
             synchronized (this) {
                 result = endpoint;
                 if (result == null) {
-                    result = Auth.resolve(launch, authServer);
+                    result = Auth.resolve(identity(), authServer,
+                            launch == null ? "" : launch.authlibValue);
                     endpoint = result;
                 }
             }
         }
         return result;
+    }
+
+    /** 给已捕获身份的连接使用，避免会话中途切换 Token 导致 endpoint 不一致。 */
+    public Auth.Endpoint authEndpoint(Identity identity) {
+        return Auth.resolve(identity, authServer,
+                launch == null ? "" : launch.authlibValue);
     }
 
     public synchronized void setAuthServer(String value) {
