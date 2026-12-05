@@ -129,15 +129,19 @@ dist/LunarAuthProxy-v1.2-版本包.zip
 
 ## 发布到 GitHub
 
-版本 JSON 的 `downloads.client.url` 可以是任意 HTTPS 地址。发布到 GitHub Release 后这样构建：
+版本 JSON 的 `downloads.client.url` 可以是任意 HTTPS 地址。当前发布页：
+
+<https://github.com/ssbx5972/LunarAuthProxy/releases/tag/v1.2>
+
+发布到 GitHub Release 后这样构建：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -DownloadUrl "https://github.com/<owner>/<repo>/releases/download/v1.2/LunarAuthProxy-v1.2.jar"
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -DownloadUrl "https://github.com/ssbx5972/LunarAuthProxy/releases/download/v1.2/LunarAuthProxy-v1.2.jar"
 ```
 
 - PCL 只在本地 `<version>.jar` 缺失或 sha1 不匹配时才用这个地址下载；
 - 版本包里仍然带着 jar，所以对方离线也能用；
-- Release 资产建议：`LunarAuthProxy-v1.2.jar`、`LunarAuthProxy-v1.2-pack.zip`；
+- Release 资产：`LunarAuthProxy-v1.2.jar`、`LunarAuthProxy-v1.2-pack.zip`；
 - 仓库必须是**公开**的，否则 PCL 匿名下载会 401/404。
 
 > Modrinth 包的 `files[].downloads` 也能填自定义地址，但那只是附加文件，
