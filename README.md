@@ -102,6 +102,10 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 纯 26.3 实例，不是 AccountBridge。版本隔离时导出的 overrides 里可能带着代理
 jar/json，但导入时它们只是普通文件，甚至可能因同名 JSON 触发“版本已存在”。
 
+现成下载（GitHub Release）：
+
+<https://github.com/ssbx5972/LunarAuthProxy/releases/download/v1.2/LunarAuthProxy-v1.2-pack.zip>
+
 `build.ps1` 会额外生成：
 
 ```text
