@@ -1,0 +1,6 @@
+build/
+dist/
+versions/
+*.class
+proxy.log
+probe.log
